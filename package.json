@@ -1,0 +1,18 @@
+{
+  "name": "scorpion-server",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Minimal pass licensing server for InterviewNote (Cloudflare Workers + D1)",
+  "type": "module",
+  "scripts": {
+    "keys": "node scripts/gen-keys.mjs",
+    "db:local": "wrangler d1 execute scorpion --local --file=schema.sql",
+    "db:remote": "wrangler d1 execute scorpion --remote --file=schema.sql",
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "test": "node --test test/server.test.js"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}

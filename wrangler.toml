@@ -1,0 +1,33 @@
+name = "scorpion-server"
+main = "src/index.js"
+compatibility_date = "2025-01-01"
+
+[vars]
+# Minutes ahead of UTC for displayed times and the free-mode midnight reset. 330 = India (IST).
+TZ_OFFSET_MINUTES = "330"
+# Optional: serve /admin ONLY on this hostname (and nothing else there). Put Cloudflare Access in
+# front of that hostname for real login + MFA. Empty = admin on every hostname (fine for local dev).
+ADMIN_HOST = ""
+# Payments use secrets, never [vars]: RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET, RAZORPAY_WEBHOOK_SECRET
+# (`npx wrangler secret put NAME`). DEV_TEST_PAYMENTS=1 belongs in .dev.vars only.
+
+[[d1_databases]]
+binding = "DB"
+database_name = "scorpion"
+database_id = "00000000-0000-0000-0000-000000000000" # replace with the id from `wrangler d1 create scorpion` before deploying
+
+# Per-IP limits (Cloudflare's rate limiting binding; period must be 10 or 60 seconds). Optional: the code
+# skips a limit whose binding is missing. Counts are per Cloudflare location, so this slows abuse only.
+[[ratelimits]]
+name = "TRIAL_LIMIT"
+namespace_id = "1001"
+  [ratelimits.simple]
+  limit = 10
+  period = 60
+
+[[ratelimits]]
+name = "ORDER_LIMIT"
+namespace_id = "1002"
+  [ratelimits.simple]
+  limit = 10
+  period = 60
