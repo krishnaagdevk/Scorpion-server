@@ -16,6 +16,12 @@ CREATE TABLE IF NOT EXISTS trials (
   expires_at INTEGER NOT NULL
 );
 
+-- When a known machine last contacted the server, for the admin statistics.
+CREATE TABLE IF NOT EXISTS seen (
+  device TEXT PRIMARY KEY,
+  last_seen INTEGER NOT NULL
+);
+
 -- Exactly two passes: 1 day and 1 week. Only the price is edited from the admin page.
 CREATE TABLE IF NOT EXISTS plans (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

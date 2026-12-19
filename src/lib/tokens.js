@@ -3,13 +3,14 @@ import { b64u, encode, fromB64 } from "./encoding.js";
 let cache = { raw: null, key: null };
 
 async function signingKey(env) {
-  if (!env.SIGNING_KEY) throw new Error("SIGNING_KEY not configured");
-  if (cache.raw !== env.SIGNING_KEY) {
+  const raw = String(env.SIGNING_KEY || "").trim();
+  if (!raw) throw new Error("SIGNING_KEY not configured");
+  if (cache.raw !== raw) {
     cache = {
-      raw: env.SIGNING_KEY,
+      raw,
       key: await crypto.subtle.importKey(
         "pkcs8",
-        fromB64(env.SIGNING_KEY),
+        fromB64(raw),
         { name: "Ed25519" },
         false,
         ["sign"],

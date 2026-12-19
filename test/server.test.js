@@ -10,7 +10,7 @@ const DEVICE = 'ab'.repeat(32);
 const BASE = 'https://scorpion.test';
 const LOCAL = 'http://localhost:8787';
 const DAY = 86400000;
-const auth = { authorization: 'Basic ' + btoa('admin:secret-admin') };
+const auth = { authorization: 'Basic ' + btoa('kk:secret-admin') };
 const KEYS = { RAZORPAY_KEY_ID: 'rzp_test_x', RAZORPAY_KEY_SECRET: 'key-secret', RAZORPAY_WEBHOOK_SECRET: 'hook-secret' };
 
 function makeEnv(extra = {}) {
@@ -112,8 +112,8 @@ test('status lists exactly the 1 day and 1 week plans', async () => {
   const env = makeEnv();
   const body = await (await call(env, `/api/status?d=${DEVICE}`)).json();
   assert.deepEqual(body.plans, [
-    { name: '1 day', price: 3, days: 1 },
-    { name: '1 week', price: 10, days: 7 }
+    { id: 1, name: '1 day', price: 3, days: 1 },
+    { id: 2, name: '1 week', price: 10, days: 7 }
   ]);
   assert.equal(body.banned, false);
 });
@@ -131,7 +131,7 @@ test('admin changes only prices; plans cannot be added or reshaped; new prices a
   const statusRes = await call(env, '/api/status');
   assert.equal(statusRes.headers.get('access-control-allow-origin'), '*', 'website can read prices');
   const { plans } = await statusRes.json();
-  assert.deepEqual(plans, [{ name: '1 day', price: 5, days: 1 }, { name: '1 week', price: 49, days: 7 }], 'name and days stay');
+  assert.deepEqual(plans, [{ id: 1, name: '1 day', price: 5, days: 1 }, { id: 2, name: '1 week', price: 49, days: 7 }], 'name and days stay');
   assert.equal((await env.DB.prepare('SELECT COUNT(*) AS n FROM plans').first()).n, 2);
 
   // The amount comes from the plan row even when the request claims otherwise.
@@ -284,8 +284,10 @@ test('free mode hands out a token only while enabled and not banned', async () =
 
 test('admin: needs auth and same origin; ban and unban', async () => {
   const env = makeEnv();
+  assert.equal((await call(env, '/')).status, 401);
   assert.equal((await call(env, '/admin')).status, 401);
-  assert.equal((await call(env, '/admin', { headers: { authorization: 'Basic ' + btoa('a:wrong') } })).status, 401);
+  assert.equal((await call(env, '/admin', { headers: { authorization: 'Basic ' + btoa('wrong:secret-admin') } })).status, 401);
+  assert.equal((await call(env, '/admin', { headers: { authorization: 'Basic ' + btoa('kk:wrong') } })).status, 401);
   assert.equal((await postForm(env, '/admin/ban', { device: DEVICE }, { headers: auth })).status, 403);
 
   assert.equal((await banDevice(env)).status, 303);
@@ -346,7 +348,7 @@ test('per-IP limits apply when the binding exists and are skipped when it does n
 
 test('pages send same-origin referrer policy so admin forms carry an Origin', async () => {
   const env = makeEnv();
-  for (const res of [await call(env, '/admin', { headers: auth }), await call(env, '/')]) {
+  for (const res of [await call(env, '/admin', { headers: auth }), await call(env, '/', { headers: auth })]) {
     assert.equal(res.headers.get('referrer-policy'), 'same-origin');
   }
 });
@@ -409,4 +411,72 @@ test('startup-check: admin blocks and unblocks a version live, with custom messa
   assert.equal((await adminPost(env, '/admin/releases/save', { version: '1.0.0', status: 'nope' })).status, 400);
   assert.equal((await adminPost(env, '/admin/releases/config', { latest_version: '1.2.0', download_url: 'javascript:alert(1)' })).status, 400);
   assert.match(await (await call(env, '/admin', { headers: auth })).text(), /App versions/);
+});
+
+test('admin statistics: usage, conversion, running and unused passes', async () => {
+  const env = makeEnv();
+  const other = 'cd'.repeat(32);
+  await postJson(env, '/api/trial', { deviceId: DEVICE });
+  await postJson(env, '/api/trial', { deviceId: other });
+  await call(env, `/api/status?d=${'ef'.repeat(32)}`); // never started a trial: not counted
+  const now = Date.now();
+  const add = env.DB.prepare('INSERT INTO orders (id, device, code, plan_name, amount, days, created_at, payment_id, paid_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+  await add.bind('o1', DEVICE, 'C1', '1 day', 900, 1, now, 'p1', now, now + DAY).run();
+  await add.bind('o2', '', 'C2', '1 week', 1000, 7, now, 'p2', now, now + 7 * DAY).run();
+  await env.DB.prepare('UPDATE seen SET last_seen = ? WHERE device = ?').bind(now - 2 * DAY, other).run();
+
+  const html = await (await call(env, '/admin', { headers: auth })).text();
+  const tile = (label) => html.match(new RegExp(`<b>([^<]+)</b><span>${label}`))?.[1];
+  assert.deepEqual(
+    ['Computers that tried it', 'Tried, then bought', 'Computers active, 24 hours', 'Computers active, 7 days', 'Computers with a pass now', 'Paid codes not used yet', '1 day passes sold', '1 week passes sold'].map(tile),
+    ['2', '50%', '1', '2', '1', '1', '1', '1']);
+});
+
+test('a missing statistics table never breaks a launch', async () => {
+  const env = makeEnv();
+  env.DB.raw.exec('DROP TABLE seen');
+  assert.equal((await postJson(env, '/api/trial', { deviceId: DEVICE })).status, 200);
+  assert.equal((await call(env, `/api/status?d=${DEVICE}`)).status, 200);
+});
+
+test('one laptop: codes queue without a gap, an old code never shortens it, and a reinstall gets the pass back', async () => {
+  const env = makeEnv();
+  const now = Date.now();
+  const other = 'cd'.repeat(32);
+  const trial = async (deviceId) => (await postJson(env, '/api/trial', { deviceId })).json();
+  for (const [id, days, code] of [['o1', 1, 'AAAA-AAAA-AAAA'], ['o7', 7, 'BBBB-BBBB-BBBB'], ['o1b', 1, 'CCCC-CCCC-CCCC']]) {
+    await addOrder(env, id, days, code, now);
+    await fulfillOrder(env, id, `pay_${id}`, now);
+  }
+  const codeOf = { o1: 'AAAA-AAAA-AAAA', o7: 'BBBB-BBBB-BBBB', o1b: 'CCCC-CCCC-CCCC' };
+
+  const first = await tokenFor(env, codeOf.o1);
+  const week = await tokenFor(env, codeOf.o7);
+  assert.equal(week.exp, first.exp + 7 * DAY, 'the week starts the moment the day ends');
+  const extra = await tokenFor(env, codeOf.o1b);
+  assert.equal(extra.exp, week.exp + DAY, 'and a day after a week is one more day');
+
+  assert.equal((await tokenFor(env, codeOf.o1)).exp, extra.exp, 'pasting the first code again keeps all the time');
+  assert.equal((await redeem(env, codeOf.o7, other)).status, 409, 'a code works on one laptop only');
+
+  // App data deleted or reinstalled: same laptop, no code typed.
+  const restored = decode(env, (await trial(DEVICE)).token);
+  assert.deepEqual([restored.kind, restored.exp], ['paid', extra.exp]);
+  assert.equal(decode(env, (await trial(other)).token).kind, 'trial', 'another laptop only gets a trial');
+
+  await env.DB.prepare('UPDATE orders SET expires_at = ?').bind(now - 1).run();
+  assert.equal(decode(env, (await trial(DEVICE)).token).kind, 'trial', 'used-up passes are not restored');
+  await banDevice(env);
+  assert.equal((await postJson(env, '/api/trial', { deviceId: DEVICE })).status, 403);
+});
+
+test('recover: the remembered order id finds a paid code, never an unpaid one', async () => {
+  const env = makeEnv();
+  await addOrder(env, 'order_paid', 1, 'AAAA-AAAA-AAAA', Date.now());
+  await fulfillOrder(env, 'order_paid', 'pay_x');
+  await env.DB.prepare("INSERT INTO orders (id, device, code, plan_name, amount, days, created_at) VALUES ('order_open', '', 'ZZZZ', '1 day', 300, 1, 1)").run();
+  const recover = (id) => postJson(env, '/api/recover', { order_id: id });
+  assert.ok((await (await recover('order_paid')).json()).code);
+  assert.equal((await recover('order_open')).status, 404);
+  assert.equal((await recover('')).status, 404);
 });

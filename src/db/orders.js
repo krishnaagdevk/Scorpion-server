@@ -14,11 +14,12 @@ export async function createOrder(env, { id, plan, now }) {
 export const getOrder = (env, id) =>
   env.DB.prepare("SELECT * FROM orders WHERE id = ?").bind(id).first();
 
-export const findPaidByPayment = (env, paymentId) =>
+// By payment id (on the receipt) or order id (known only to the browser that started the purchase).
+export const findPaid = (env, id) =>
   env.DB.prepare(
-    "SELECT * FROM orders WHERE payment_id = ? AND paid_at IS NOT NULL",
+    "SELECT * FROM orders WHERE (payment_id = ? OR id = ?) AND paid_at IS NOT NULL",
   )
-    .bind(paymentId)
+    .bind(id, id)
     .first();
 
 // Marks an order paid and fixes its expiry: days x 24 hours from payment. Call only after the payment is verified. Safe to repeat: only the
@@ -51,6 +52,15 @@ export async function activateCode(env, code, device, now = Date.now()) {
     .first();
 }
 
+// The pass that runs longest on this computer. Codes used there are queued one after another, so its
+// expiry covers them all. Null when no paid time is left.
+export const currentPass = (env, device, now = Date.now()) =>
+  env.DB.prepare(
+    "SELECT * FROM orders WHERE device = ? AND paid_at IS NOT NULL AND expires_at > ? ORDER BY expires_at DESC LIMIT 1",
+  )
+    .bind(device, now)
+    .first();
+
 // The signed, device-locked token the app checks offline (the same every time).
 export const orderToken = (env, order) =>
   signToken(env, {
@@ -78,9 +88,13 @@ export async function getSales(env, now) {
   return env.DB.prepare(
     `SELECT COUNT(*) AS orders, COALESCE(SUM(amount), 0) AS total,
        COALESCE(SUM(CASE WHEN paid_at >= ? THEN amount END), 0) AS today,
-       COALESCE(SUM(CASE WHEN paid_at >= ? THEN amount END), 0) AS month
+       COALESCE(SUM(CASE WHEN paid_at >= ? THEN amount END), 0) AS month,
+       COUNT(CASE WHEN days = 1 THEN 1 END) AS dayPasses,
+       COUNT(CASE WHEN days = 7 THEN 1 END) AS weekPasses,
+       COUNT(CASE WHEN device = '' AND expires_at > ? THEN 1 END) AS unused,
+       COUNT(DISTINCT CASE WHEN device <> '' AND expires_at > ? THEN device END) AS active
      FROM orders WHERE paid_at IS NOT NULL`,
   )
-    .bind(today, today - 29 * DAY_MS)
+    .bind(today, today - 29 * DAY_MS, now, now)
     .first();
 }

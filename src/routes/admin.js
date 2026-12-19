@@ -20,7 +20,7 @@ import {
   saveReleaseConfig,
 } from "../db/releases.js";
 import { VERSION_RE, compareVersions } from "../lib/version.js";
-import { countTrials } from "../db/trials.js";
+import { getUsage } from "../db/trials.js";
 import { adminPage } from "../views/admin.js";
 
 function authorized(req, env) {
@@ -28,9 +28,14 @@ function authorized(req, env) {
   if (!header.startsWith("Basic ")) return false;
   try {
     const decoded = atob(header.slice(6));
-    return constantTimeEqual(
-      decoded.slice(decoded.indexOf(":") + 1),
-      env.ADMIN_PASSWORD,
+    const colon = decoded.indexOf(":");
+    if (colon === -1) return false;
+    const user = decoded.slice(0, colon);
+    const pass = decoded.slice(colon + 1);
+    const expectedUser = env.ADMIN_USER || "kk";
+    return (
+      constantTimeEqual(user, expectedUser) &&
+      constantTimeEqual(pass, env.ADMIN_PASSWORD)
     );
   } catch (_) {
     return false;
@@ -38,9 +43,10 @@ function authorized(req, env) {
 }
 
 async function dashboard(env, query) {
-  const [sales, trials, settings, downloads, plans, orders, bans, releases, releaseConfig] = await Promise.all([
-    getSales(env, Date.now()),
-    countTrials(env),
+  const now = Date.now();
+  const [sales, usage, settings, downloads, plans, orders, bans, releases, releaseConfig] = await Promise.all([
+    getSales(env, now),
+    getUsage(env, now),
     getSettings(env),
     getDownloads(env),
     listPlans(env),
@@ -52,7 +58,7 @@ async function dashboard(env, query) {
   releases.sort((a, b) => compareVersions(b.version, a.version));
   // Codes are shown only when the admin looked an order up.
   for (const order of orders) if (!query || !order.paid_at) order.code = null;
-  return adminPage({ sales, trials, settings, downloads, plans, orders, bans, releases, releaseConfig, query, env });
+  return adminPage({ sales, usage, settings, downloads, plans, orders, bans, releases, releaseConfig, query, env });
 }
 
 const whole = (value, max) => {
@@ -102,7 +108,19 @@ const actions = {
     await saveDownloads(env, links);
   },
   async "/admin/settings"(form, env) {
-    await saveSettings(env, { freeMode: Boolean(form.get("free_mode")) });
+    const rawTrial = form.get("trial_minutes");
+    const rawTimeout = form.get("remote_timeout_ms");
+    const trialMinutes = rawTrial ? whole(rawTrial, 1440) : undefined;
+    const remoteTimeoutMs = rawTimeout ? whole(rawTimeout, 60000) : undefined;
+    if (rawTrial && !trialMinutes) return text("Trial minutes must be 1–1440", 400);
+    if (rawTimeout && (!remoteTimeoutMs || remoteTimeoutMs < 2000)) {
+      return text("Remote timeout must be 2000–60000 ms", 400);
+    }
+    await saveSettings(env, {
+      freeMode: Boolean(form.get("free_mode")),
+      trialMinutes,
+      remoteTimeoutMs,
+    });
   },
   async "/admin/ban"(form, env) {
     const device = String(form.get("device") || "").trim();

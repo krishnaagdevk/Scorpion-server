@@ -76,7 +76,7 @@ app build (see Sidenote docs). Never commit the signing key or any Razorpay secr
 
 The price and days always come from the plan in the database and are copied onto the order, so price
 changes affect new orders only. There are exactly two passes, 1 day (24 hours) and 1 week (7 days), both
-running from payment; admin edits only their prices. A running app is never cut off mid-session. A new pass is added after any paid time the device still has.
+running from payment; admin edits only their prices. The app locks when the pass ends, also mid-session, and warns from an hour before. A new pass is added after any paid time the device still has.
 
 ## Code layout
 
@@ -107,7 +107,8 @@ hostname serves nothing but `/admin`, so Access cannot be bypassed.
 
 ## Admin page (`/admin`)
 
-Website download links, revenue and order counts, plans (name, price in whole rupees, days, on sale, add new), recent paid
+Usage (computers that tried it, share that bought, active in the last 24 hours and 7 days, passes running now,
+paid codes not used yet). The active counts need the `seen` table: run `npm run db:remote` before deploying. Website download links, revenue and order counts, plans (name, price in whole rupees, days, on sale, add new), recent paid
 orders, find an order's code by payment, order or device id, **free mode** (everyone unlocked without
 paying, for promos or outages), ban or unban a device. Basic-auth protected; POSTs must be same-origin.
 

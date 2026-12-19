@@ -23,10 +23,14 @@ const rupees = (paise) => `₹${paise / 100}`;
 const planForm = (plan) =>
   `<form method="post" action="/admin/plans/save">${hidden("id", plan.id)}` +
   `<b style="display:inline-block;min-width:80px">${esc(plan.name)}</b> ` +
-  `₹<input name="price" type="number" min="1" value="${plan.price}" aria-label="${esc(plan.name)} price in rupees" style="width:90px" required> ` +
+  `₹<input name="price" type="text" value="${plan.price}" aria-label="${esc(plan.name)} price in rupees" style="width:90px" required> ` +
   `<button class="small">Save</button></form>`;
 
-const STATUS_LABELS = { active: "Active", soft_update: "Soft update (recommend upgrade)", blocked: "Blocked (kill switch)" };
+const STATUS_LABELS = {
+  active: "Active",
+  soft_update: "Soft update (recommend upgrade)",
+  blocked: "Blocked (kill switch)",
+};
 
 const releaseForm = (release) =>
   `<form method="post" action="/admin/releases/save">` +
@@ -35,14 +39,29 @@ const releaseForm = (release) =>
     : `<input name="version" type="text" placeholder="1.2.3" pattern="\\d+\\.\\d+\\.\\d+" size="10" aria-label="Version" required> `) +
   `<select name="status" aria-label="Status">` +
   Object.entries(STATUS_LABELS)
-    .map(([value, label]) => `<option value="${value}"${release?.status === value ? " selected" : ""}>${label}</option>`)
+    .map(
+      ([value, label]) =>
+        `<option value="${value}"${release?.status === value ? " selected" : ""}>${label}</option>`,
+    )
     .join("") +
   `</select> <button class="small${release ? "" : " primary"}">${release ? "Save" : "Add version"}</button></form>` +
   (release
     ? `<form class="inline" method="post" action="/admin/releases/delete">${hidden("version", release.version)}<button class="small">Remove</button></form>`
     : "");
 
-export function adminPage({ sales, trials, settings, downloads, plans, orders, bans, releases, releaseConfig, query, env }) {
+export function adminPage({
+  sales,
+  usage,
+  settings,
+  downloads,
+  plans,
+  orders,
+  bans,
+  releases,
+  releaseConfig,
+  query,
+  env,
+}) {
   const bannedIds = new Set(bans.map((b) => b.device));
   const orderRows =
     orders
@@ -54,7 +73,8 @@ export function adminPage({ sales, trials, settings, downloads, plans, orders, b
           `${o.code ? `<textarea readonly aria-label="Code" onclick="this.select()">${esc(o.code)}</textarea>` : ""}</td>` +
           `<td>${o.device ? banForm(o.device, bannedIds.has(o.device)) : ""}</td></tr>`,
       )
-      .join("") || `<tr><td class="muted">${query ? "Nothing matches" : "No paid orders yet"}</td></tr>`;
+      .join("") ||
+    `<tr><td class="muted">${query ? "Nothing matches" : "No paid orders yet"}</td></tr>`;
 
   const banRows =
     bans
@@ -72,7 +92,11 @@ export function adminPage({ sales, trials, settings, downloads, plans, orders, b
     tag: "Admin",
     body:
       `<div class="tiles">${tile(rupees(sales.today), "Revenue today")}${tile(rupees(sales.month), "Last 30 days")}` +
-      `${tile(rupees(sales.total), "All time")}${tile(sales.orders, "Paid orders")}${tile(trials, "Trials started")}</div>` +
+      `${tile(rupees(sales.total), "All time")}${tile(sales.orders, "Paid orders")}` +
+      `${tile(sales.dayPasses, "1 day passes sold")}${tile(sales.weekPasses, "1 week passes sold")}` +
+      `${tile(sales.active, "Computers with a pass now")}${tile(sales.unused, "Paid codes not used yet")}` +
+      `${tile(usage.trials, "Computers that tried it")}${tile(usage.trials ? `${Math.round((usage.buyers / usage.trials) * 100)}%` : "0%", "Tried, then bought")}` +
+      `${tile(usage.day, "Computers active, 24 hours")}${tile(usage.week, "Computers active, 7 days")}</div>` +
       `<div class="card"><h3>Plans</h3>${plans.map(planForm).join("")}` +
       `<p class="small muted">Price changes affect new orders only. A pass lasts 24 hours (1 day) or 7 days (1 week) from payment.</p></div>` +
       `<div class="card"><h3>App versions</h3>${releases.map(releaseForm).join("")}` +
@@ -94,6 +118,8 @@ export function adminPage({ sales, trials, settings, downloads, plans, orders, b
       `<table>${orderRows}</table></div>` +
       `<div class="cols"><div class="card"><h3>Settings</h3><form method="post" action="/admin/settings">` +
       `<label><input name="free_mode" type="checkbox"${settings.freeMode ? " checked" : ""}> Free mode: everyone unlocked without paying</label>` +
+      `<label>Free trial (minutes) <input name="trial_minutes" type="number" min="1" max="1440" value="${settings.trialMinutes}" size="6"></label>` +
+      `<label>Remote timeout (ms) <input name="remote_timeout_ms" type="number" min="2000" max="60000" step="500" value="${settings.remoteTimeoutMs}" size="8"></label>` +
       `<button class="primary">Save settings</button></form></div>` +
       `<div class="card"><h3>Ban a device</h3><form method="post" action="/admin/ban">` +
       `<label><input name="device" type="text" placeholder="device id" size="34" required></label>` +
